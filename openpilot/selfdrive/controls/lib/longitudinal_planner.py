@@ -2,6 +2,7 @@
 from numpy import zeros, interp as npinterp
 
 import openpilot.cereal.messaging as messaging
+from opendbc.car.honda.values import HONDA_NIDEC_PEDAL_TUNE
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -19,6 +20,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 
 from roenpilot.common.numpy_fast import clip, interp
+from roenpilot.controls.lib.roenpilot_acceleration import get_max_allowed_accel#, get_max_accel_eco, get_max_accel_sport
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -27,9 +29,9 @@ A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 
-def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN):
-  target_accel = clip(v_cruise - v_ego, a_min, ACCEL_MAX)
-  j_cruise = interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS)
+def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN, car_fingerprint=None):
+  target_accel = clip(v_cruise - v_ego, a_min, get_max_allowed_accel(v_ego) if car_fingerprint in HONDA_NIDEC_PEDAL_TUNE else ACCEL_MAX)
+  j_cruise = get_max_allowed_accel(v_ego) if car_fingerprint in HONDA_NIDEC_PEDAL_TUNE else interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS)
   target_accel = clip(target_accel, min(a_cruise_prev, a_target_prev) - j_cruise * dt, a_cruise_prev + j_cruise * dt)
 
   return target_accel
@@ -119,7 +121,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
-    self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min)
+    self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min, self.CP.carFingerprint)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
