@@ -3,12 +3,13 @@ import os
 import time
 import numpy as np
 from openpilot.cereal import log
-from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
+from opendbc.car.interfaces import ACCEL_MIN  #, ACCEL_MAX - long: apply ISO 15622:2018 accel limit in planner and MPC commit
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
 # WARNING: imports outside of constants will not trigger a rebuild
 from openpilot.selfdrive.modeld.constants import index_function, ModelConstants
 from openpilot.selfdrive.controls.radard import _LEAD_ACCEL_TAU
+from roenpilot.controls.lib.roenpilot_acceleration import get_accel_max
 
 if __name__ == '__main__':  # generating code
   from acados.acados_template import AcadosModel, AcadosOcp, AcadosOcpSolver
@@ -215,8 +216,10 @@ def gen_long_ocp():
 
 
 class LongitudinalMpc:
-  def __init__(self, dt=DT_MDL):
+  # def __init__(self, dt=DT_MDL): - long: apply ISO 15622:2018 accel limit in planner and MPC commit
+  def __init__(self, dt=DT_MDL, car_fingerprint=None):
     self.dt = dt
+    self.car_fingerprint = car_fingerprint
     self.solver = AcadosOcpSolverCython(MODEL_NAME, ACADOS_SOLVER_TYPE, N)
     self.reset()
     self.source = LongitudinalPlanSource.cruise
@@ -351,7 +354,9 @@ class LongitudinalMpc:
     self.solver.set(N, "yref", self.yref[N][:COST_E_DIM])
 
     self.params[:,0] = ACCEL_MIN
-    self.params[:,1] = ACCEL_MAX
+    # self.params[:,1] = ACCEL_MAX - long: apply ISO 15622:2018 accel limit in planner and MPC commit
+    # each step is limited by the speed predicted there, never below the current speed
+    self.params[:,1] = [get_accel_max(v, self.car_fingerprint) for v in np.maximum(self.v_solution, self.x0[1])]
     self.params[:,2] = np.min(x_obstacles, axis=1)
     self.params[:,3] = np.copy(self.a_prev)
     self.params[:,4] = t_follow

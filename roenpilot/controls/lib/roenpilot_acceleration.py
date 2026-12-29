@@ -1,5 +1,8 @@
 from numpy import searchsorted
 
+from opendbc.car.honda.values import HONDA_NIDEC_PEDAL_TUNE # long: apply ISO 15622:2018 accel limit in planner and MPC commit
+from opendbc.car.interfaces import ACCEL_MAX  # long: apply ISO 15622:2018 accel limit in planner and MPC commit
+
 from roenpilot.common.numpy_fast import interp
 from roenpilot.common.roenpilot_variables import A_CRUISE_MAX_BP_CUSTOM, A_CRUISE_MAX_VALS_ECO, A_CRUISE_MAX_VALS_SPORT, ISO_MAX_BP, ISO_MAX_VALS
 
@@ -32,3 +35,8 @@ def get_max_accel_sport(v_ego):
 def get_max_allowed_accel(v_ego):
   # ISO 15622:2018
   return interp(v_ego, ISO_MAX_BP, ISO_MAX_VALS)
+
+#  long: apply ISO 15622:2018 accel limit in planner and MPC commit
+def get_accel_max(v_ego, car_fingerprint=None):
+  # pedal tuned cars follow the ISO 15622 curve, everything else keeps the fixed limit
+  return get_max_allowed_accel(v_ego) if car_fingerprint in HONDA_NIDEC_PEDAL_TUNE else ACCEL_MAX

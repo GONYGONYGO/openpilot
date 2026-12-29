@@ -3,7 +3,7 @@ from numpy import zeros, interp as npinterp
 
 import openpilot.cereal.messaging as messaging
 from opendbc.car.honda.values import HONDA_NIDEC_PEDAL_TUNE
-from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
+from opendbc.car.interfaces import ACCEL_MIN  # , ACCEL_MAX - long: apply ISO 15622:2018 accel limit in planner and MPC commit
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
@@ -20,7 +20,8 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 
 from roenpilot.common.numpy_fast import clip, interp
-from roenpilot.controls.lib.roenpilot_acceleration import get_max_allowed_accel#, get_max_accel_eco, get_max_accel_sport
+# from roenpilot.controls.lib.roenpilot_acceleration import get_max_allowed_accel#, get_max_accel_eco, get_max_accel_sport - long: apply ISO 15622:2018 accel limit in planner and MPC commit
+from roenpilot.controls.lib.roenpilot_acceleration import get_accel_max, get_max_allowed_accel#, get_max_accel_eco, get_max_accel_sport
 
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 J_CRUISE_BP = [0., 10.0, 25., 40.]
@@ -30,7 +31,8 @@ CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 
 def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN, car_fingerprint=None):
-  target_accel = clip(v_cruise - v_ego, a_min, get_max_allowed_accel(v_ego) if car_fingerprint in HONDA_NIDEC_PEDAL_TUNE else ACCEL_MAX)
+  # target_accel = clip(v_cruise - v_ego, a_min, get_max_allowed_accel(v_ego) if car_fingerprint in HONDA_NIDEC_PEDAL_TUNE else ACCEL_MAX) - long: apply ISO 15622:2018 accel limit in planner and MPC commit
+  target_accel = clip(v_cruise - v_ego, a_min, get_accel_max(v_ego, car_fingerprint))
   j_cruise = get_max_allowed_accel(v_ego) if car_fingerprint in HONDA_NIDEC_PEDAL_TUNE else interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS)
   target_accel = clip(target_accel, min(a_cruise_prev, a_target_prev) - j_cruise * dt, a_cruise_prev + j_cruise * dt)
 
@@ -40,7 +42,8 @@ def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_
 class LongitudinalPlanner(LongitudinalPlannerSP):
   def __init__(self, CP, CP_SP, init_v=0.0, init_a=0.0, dt=DT_MDL):
     self.CP = CP
-    self.mpc = LongitudinalMpc(dt=dt)
+    # self.mpc = LongitudinalMpc(dt=dt) - long: apply ISO 15622:2018 accel limit in planner and MPC commit
+    self.mpc = LongitudinalMpc(dt=dt, car_fingerprint=CP.carFingerprint)
     LongitudinalPlannerSP.__init__(self, self.CP, CP_SP, self.mpc)
     self.fcw = False
     self.dt = dt
@@ -78,7 +81,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     if reset_state:
       self.v_desired_filter.x = v_ego
-      self.output_a_target = clip(sm['carState'].aEgo, ACCEL_MIN, ACCEL_MAX)
+      # self.output_a_target = clip(sm['carState'].aEgo, ACCEL_MIN, ACCEL_MAX) - long: apply ISO 15622:2018 accel limit in planner and MPC commit
+      self.output_a_target = clip(sm['carState'].aEgo, ACCEL_MIN, get_accel_max(v_ego, self.CP.carFingerprint))
       self.a_cruise = self.output_a_target
       self.accel_boost.reset()
       self.curve_speed.reset()
@@ -132,7 +136,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
-    self.output_a_target = clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
+    # self.output_a_target = clip(output_a_target, ACCEL_MIN, ACCEL_MAX) - long: apply ISO 15622:2018 accel limit in planner and MPC commit
+    self.output_a_target = clip(output_a_target, ACCEL_MIN, get_accel_max(v_ego, self.CP.carFingerprint))
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
 
