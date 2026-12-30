@@ -13,6 +13,8 @@ from openpilot.selfdrive.locationd.models.constants import GENERATED_DIR
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.common.swaglog import cloudlog
 
+from opendbc.nightstar.car.honda.clarity_angle.mode import has_angle_eps
+
 MAX_ANGLE_OFFSET_DELTA = 20 * DT_MDL  # Max 20 deg/s
 ROLL_MAX_DELTA = np.radians(20.0) * DT_MDL  # 20deg in 1 second is well within curvature limits
 ROLL_MIN, ROLL_MAX = np.radians(-10), np.radians(10)
@@ -23,6 +25,7 @@ OFFSET_MAX = 10.0
 OFFSET_LOWERED_MAX = 8.0
 MIN_ACTIVE_SPEED = 1.0
 LOW_ACTIVE_SPEED = 10.0
+LOCKED_STEER_RATIO_VAR = 1e-8
 
 
 class VehicleParamsLearner:
@@ -30,7 +33,12 @@ class VehicleParamsLearner:
     self.kf = CarKalman(GENERATED_DIR)
 
     self.x_initial = CarKalman.initial_x.copy()
-    self.x_initial[States.STEER_RATIO] = steer_ratio
+    # self.x_initial[States.STEER_RATIO] = steer_ratio - Clarity steer ratio fixed commit
+    # Lock only in angle mode, where the measured angle is the linear rack angle and CP holds its center ratio.
+    # Stock mode feeds the variable ratio angle, so let it learn.
+    angle_mode = CP.steerControlType == car.CarParams.SteerControlType.angle
+    self.locked_steer_ratio = CP.steerRatio if angle_mode and has_angle_eps(CP) else None
+    self.x_initial[States.STEER_RATIO] = steer_ratio if self.locked_steer_ratio is None else self.locked_steer_ratio
     self.x_initial[States.STIFFNESS] = stiffness_factor
     self.x_initial[States.ANGLE_OFFSET] = angle_offset
     self.P_initial = P_initial if P_initial is not None else CarKalman.P_initial
@@ -110,7 +118,9 @@ class VehicleParamsLearner:
         stiffness = float(self.kf.x[States.STIFFNESS].item())
         steer_ratio = float(self.kf.x[States.STEER_RATIO].item())
         self.kf.predict_and_observe(t, ObservationKind.STIFFNESS, np.array([[stiffness]]))
-        self.kf.predict_and_observe(t, ObservationKind.STEER_RATIO, np.array([[steer_ratio]]))
+        # self.kf.predict_and_observe(t, ObservationKind.STEER_RATIO, np.array([[steer_ratio]])) - Clarity steer ratio fixed commit
+        if self.locked_steer_ratio is None:
+          self.kf.predict_and_observe(t, ObservationKind.STEER_RATIO, np.array([[steer_ratio]]))
 
     elif which == 'extrinsicsCalibration':
       self.calibrator.feed_extrinsics_calibration(msg)
@@ -125,6 +135,11 @@ class VehicleParamsLearner:
       if self.active:
         self.kf.predict_and_observe(t, ObservationKind.STEER_ANGLE, np.array([[np.radians(steering_angle)]]))
         self.kf.predict_and_observe(t, ObservationKind.ROAD_FRAME_X_SPEED, np.array([[self.observed_speed]]))
+
+    if self.active and self.locked_steer_ratio is not None:
+      # pull the filter state back so the other estimates are solved against the locked ratio
+      self.kf.predict_and_observe(t, ObservationKind.STEER_RATIO, np.array([[self.locked_steer_ratio]]),
+                                  np.array([np.atleast_2d(LOCKED_STEER_RATIO_VAR)]))
 
     if not self.active:
       # Reset time when stopped so uncertainty doesn't grow
@@ -162,12 +177,14 @@ class VehicleParamsLearner:
     vehicleParameters = msg.vehicleParameters
     vehicleParameters.posenetValid = True
     vehicleParameters.sensorValid = sensors_valid
-    vehicleParameters.steerRatio = float(x[States.STEER_RATIO].item())
+    # vehicleParameters.steerRatio = float(x[States.STEER_RATIO].item()) - Clarity steer ratio fixed commit
+    vehicleParameters.steerRatio = float(x[States.STEER_RATIO].item()) if self.locked_steer_ratio is None else self.locked_steer_ratio
     vehicleParameters.stiffnessFactor = float(x[States.STIFFNESS].item())
     vehicleParameters.roll = float(self.roll)
     vehicleParameters.angleOffsetAverageDeg = float(self.avg_angle_offset)
     vehicleParameters.angleOffsetDeg = float(self.angle_offset)
-    vehicleParameters.steerRatioValid = self.min_sr <= vehicleParameters.steerRatio <= self.max_sr
+    # vehicleParameters.steerRatioValid = self.min_sr <= vehicleParameters.steerRatio <= self.max_sr - Clarity steer ratio fixed commit
+    vehicleParameters.steerRatioValid = self.locked_steer_ratio is not None or self.min_sr <= vehicleParameters.steerRatio <= self.max_sr
     vehicleParameters.stiffnessFactorValid = 0.2 <= vehicleParameters.stiffnessFactor <= 5.0
     vehicleParameters.angleOffsetAverageValid = bool(self.avg_offset_valid)
     vehicleParameters.angleOffsetValid = bool(self.total_offset_valid)
